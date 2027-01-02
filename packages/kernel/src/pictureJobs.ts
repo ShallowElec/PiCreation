@@ -142,6 +142,12 @@ export class PictureJobs {
     return { ...jobOf(doc, node, p.recipe, offering), ...(partial?.of === p.recipe.count ? { skip: partial.made } : {}) }
   }
 
+  /** An alternative already has its words, but its model may take different pictures or fix a blocked design. */
+  alternative(node: string, account: string | undefined, recipe: Recipe, doc = this.#use.bus.document): Job | string {
+    const info = this.#use.backends.offering(account)
+    return blockerButWords(doc, node, info, recipe) ?? { node, recipe, ...inputsOf(doc, node, recipe, info) }
+  }
+
   /**
    * Whether `node` would run for `account` as it is now, or with `recipe` instead of its own, by the backend's own
    * check, with their keys, and by whether an engine can read the depth of its layout input when that is still to do.
@@ -149,16 +155,8 @@ export class PictureJobs {
    * and its run asks for them.
    */
   async check(node: string, account: string | undefined, recipe?: Recipe): Promise<JobCheck> {
-    if (recipe) {
-      // Price this alternative even if it is the change that fixes a blocked design on the card.
-      const doc = this.#use.bus.document
-      const info = this.#use.backends.offering(account)
-      const reason = blockerButWords(doc, node, info, recipe)
-      if (reason) return { ok: false, reason }
-      return this.#checkJob(forAccount({ node, recipe, ...inputsOf(doc, node, recipe, info) }, account))
-    }
-    const own = this.job(node, account, blockerButWords)
-    return typeof own === 'string' ? { ok: false, reason: own } : this.#checkJob(forAccount(own, account))
+    const job = recipe ? this.alternative(node, account, recipe) : this.job(node, account, blockerButWords)
+    return typeof job === 'string' ? { ok: false, reason: job } : this.#checkJob(forAccount(job, account))
   }
 
   async #checkJob(job: Job): Promise<JobCheck> {

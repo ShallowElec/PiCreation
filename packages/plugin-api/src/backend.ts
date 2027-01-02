@@ -247,6 +247,8 @@ export interface ModelChoice extends Choice {
 export interface Price extends Cost {
   tier: string
   per: 'run' | 'second' | 'megapixel' | 'hour'
+  /** Extra charge per input picture in the same currency, zero when omitted. */
+  inputPrice?: number | undefined
 }
 
 /** A control adapter, with the kinds of control image it understands (e.g. depth, color). */
@@ -318,6 +320,8 @@ export interface GenerateRequest {
   task?: Capability
   /** The files a task works on, such as the picture to cut out or the video to interpolate. */
   media?: string[]
+  /** Number of pictures in `media` for a check. The actual run counts the files instead. */
+  inputPictures?: number
   /** Local binary glTF inputs in scene-object order, separate from their ordinary previews in `media`. */
   meshes?: string[]
   /** Automatic corrections in normalized Y-up space, before manual placement. Null keeps the authored orientation. */

@@ -1961,9 +1961,10 @@ describe('Session', () => {
       now: number | null | undefined,
       answer: 'accept' | 'decline',
       price: number | null = now ?? null,
+      initialPrice: number | null = 0.25,
     ) {
       const back = Promise.withResolvers<void>()
-      let [cost, asks]: (number | null)[] = [0.25, 0.25]
+      let [cost, asks]: (number | null)[] = [0.25, initialPrice]
       let away = false
       const using: SessionBackends = {
         ...backends,
@@ -1996,6 +1997,14 @@ describe('Session', () => {
       return { asked, made: readImage(session.bus.document.nodes[id])?.results.length, why }
     }
     const [YES, MORE, PAST] = ['预计花费 ¥0.25。', '比原来的预计多花 ¥0.25。', '预计花费 ¥0.50，超出了允许它花的额度。']
+
+    it('rechecks a queued agent order priced only by its request, not in the catalog', async () => {
+      expect(await returned('agent:a', null, 0.5, 'decline', null, null)).toEqual({
+        asked: [YES, MORE],
+        made: 0,
+        why: '未生成：没有同意这笔花费',
+      })
+    })
 
     it.each([
       ['once the person agreed, however much more a picture is expected to come to there by now', null, 0.5, [YES]],
@@ -6457,9 +6466,10 @@ describe('a card of a shot, made with the people and places of the shot', () => 
     const sent: GenerateRequest[] = []
     const checked: Job[] = []
     const model = { id: 'm', name: 'M', capabilities: able, tiers: [], imageInputs }
+    const cloud = { ...model, id: 'cloud', name: 'Cloud', capabilities: ['text-to-image', 'references'] }
     const using: SessionBackends = {
       ...backends,
-      offering: () => ({ models: [model], backends: [] }) as unknown as Offering,
+      offering: (account) => ({ models: account ? [model, cloud] : [model], backends: [] }) as unknown as Offering,
       // Each picture it is given costs more, as on a platform that charges by them.
       check: async (job) => {
         checked.push(job)
@@ -6584,6 +6594,15 @@ describe('a card of a shot, made with the people and places of the shot', () => 
     expect((await session.checkNew(recipe, [], undefined, { shotId: 's1', castOut: ['dock'] })).cost?.amount).toBe(1)
     put({ castOut: ['lin', 'dock'] })
     expect(await cost()).toBe(0)
+  })
+
+  it('budgets the settings each planned grid picture takes on its model, even when the source model takes none', async () => {
+    const { session, id, at, put } = await shoot(['text-to-image'])
+    const document = session.bus.document
+    const planned = { ...at().recipe!, model: 'cloud', count: 3 }
+    put({ castOut: ['dock'] })
+    const estimate = await session.estimate(id, 'generate', 'a', planned, undefined, undefined, undefined, document)
+    expect(estimate.cost).toEqual([yuan(6)])
   })
 
   it('is out of date once one of them has another picture', async () => {

@@ -22,13 +22,23 @@
         ]
       },
       "price": [
-        { "amount": 0.211, "when": { "tier": "high", "sizes": ["1024x1024"] } },
-        { "amount": 0.165, "when": { "tier": "high" } },
-        { "amount": 0.053, "when": { "tier": "medium", "sizes": ["1024x1024"] } },
-        { "amount": 0.041, "when": { "tier": "medium" } },
-        { "amount": 0.006, "when": { "tier": "low", "sizes": ["1024x1024"] } },
-        { "amount": 0.005, "when": { "tier": "low" } }
+        {
+          "amount": 0.04116,
+          "when": { "tier": "high", "capability": "text-to-image", "sizes": ["1536x1024", "1024x1536"] }
+        },
+        { "amount": 0.05268, "when": { "tier": "high" } },
+        {
+          "amount": 0.03396,
+          "when": { "tier": "medium", "capability": "text-to-image", "sizes": ["1536x1024", "1024x1536"] }
+        },
+        { "amount": 0.04347, "when": { "tier": "medium" } },
+        {
+          "amount": 0.01992,
+          "when": { "tier": "low", "capability": "text-to-image", "sizes": ["1536x1024", "1024x1536"] }
+        },
+        { "amount": 0.02472, "when": { "tier": "low" } }
       ],
+      "inputPrice": 0.0123,
       "uses": {
         "text-to-image": { "operation": "generate" },
         "image-to-image": { "operation": "edit" },
@@ -52,13 +62,23 @@
         ]
       },
       "price": [
-        { "amount": 0.211, "when": { "tier": "high", "sizes": ["1024x1024"] } },
-        { "amount": 0.165, "when": { "tier": "high" } },
-        { "amount": 0.053, "when": { "tier": "medium", "sizes": ["1024x1024"] } },
-        { "amount": 0.041, "when": { "tier": "medium" } },
-        { "amount": 0.006, "when": { "tier": "low", "sizes": ["1024x1024"] } },
-        { "amount": 0.005, "when": { "tier": "low" } }
+        {
+          "amount": 0.04116,
+          "when": { "tier": "high", "capability": "text-to-image", "sizes": ["1536x1024", "1024x1536"] }
+        },
+        { "amount": 0.05268, "when": { "tier": "high" } },
+        {
+          "amount": 0.03396,
+          "when": { "tier": "medium", "capability": "text-to-image", "sizes": ["1536x1024", "1024x1536"] }
+        },
+        { "amount": 0.04347, "when": { "tier": "medium" } },
+        {
+          "amount": 0.01992,
+          "when": { "tier": "low", "capability": "text-to-image", "sizes": ["1536x1024", "1024x1536"] }
+        },
+        { "amount": 0.02472, "when": { "tier": "low" } }
       ],
+      "inputPrice": 0.0123,
       "uses": {
         "text-to-image": { "operation": "generate" },
         "image-to-image": { "operation": "edit" },
