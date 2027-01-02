@@ -1018,9 +1018,11 @@ it('a new picture left less a line, its answer lost, is made with that line to r
   const { store, seen, page, refuse } = writing()
   const run = vi.spyOn(api, 'run').mockResolvedValue({})
   run.mockClear()
-  store.set({ awaitingStart: null, doc: { nodes: { p, q: { ...p, id: 'q' } }, edges: {} } })
-  // Its model takes one of the two.
-  store.set({ backend: inputBackend([{ id: 'm', imageInputs: { maxImages: 1 } }]) })
+  await page.settle(() => {
+    store.set({ awaitingStart: null, doc: { nodes: { p, q: { ...p, id: 'q' } }, edges: {} } })
+    // Its model takes one of the two.
+    store.set({ backend: inputBackend([{ id: 'm', imageInputs: { maxImages: 1 } }]) })
+  })
   await page.settle(() => seen.drafting.changeDraft((d) => ({ ...d, inputs: [...d.inputs, { from: 'q', role: 'reference' }] })))
   await page.settle(() => void seen.drafting.finishDraft(false))
   await refuse(LOST)

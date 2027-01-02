@@ -4,7 +4,7 @@ import { activeEpisode, replaceEpisode } from '@picreation/kernel/shared/film'
 import type { FilmJob } from '@picreation/kernel/shared/filmExport'
 import type { FirstRunInfo } from '@picreation/kernel/shared/firstRun'
 import type { Recipe } from '@picreation/kernel/shared/image'
-import type { ReactNode } from 'react'
+import { act as reactAct, type ReactNode } from 'react'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import * as act from '../actions'
 import { api } from '../bridge'
@@ -103,7 +103,7 @@ function writeScript(store: Store, script: string) {
   }
   mount(<Page />)
   const episode = activeEpisode(editor.film)
-  return editor.change(replaceEpisode(editor.film, { ...episode, story: { ...episode.story, script } }))
+  reactAct(() => void editor.change(replaceEpisode(editor.film, { ...episode, story: { ...episode.story, script } })))
 }
 
 let toasts: Toast[] = []
@@ -478,7 +478,7 @@ it.each<[string, (store: Store) => void]>([
   ['people are let into it', () => vi.mocked(useHosting).mockReturnValue(true)],
   ['its empty canvas holds words', (store) => store.set({ start: { recipe: { prompt: '海边的灯塔' } as Recipe } })],
   ['a new picture in it is not made yet', (store) => store.set({ drafts: [{ recipe: { prompt: '海边的灯塔' } } as act.Draft] })],
-  ['its script is not saved yet', (store) => void writeScript(store, '灯塔亮了。')],
+  ['its script is not saved yet', (store) => writeScript(store, '灯塔亮了。')],
 ])('lists the open project though it is empty, and makes another, while %s', async (_, holding) => {
   const empty = { name: '未命名项目', dir: '/projects/empty' }
   vi.spyOn(api, 'listProjects').mockResolvedValue([item({ ...empty, open: true, pictures: 0, bytes: 0, cover: undefined })])

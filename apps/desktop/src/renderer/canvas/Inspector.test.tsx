@@ -561,7 +561,12 @@ it.each([
     runsOn: {},
   } as unknown as BackendInfo
   const { page, store } = selectedCard(info)
-  store.set({ server: { name: '机房', role: 'member' }, serverState: { online: true, view: null, rate: { amount: 2, currency: 'CNY' } } })
+  await page.settle(() =>
+    store.set({
+      server: { name: '机房', role: 'member' },
+      serverState: { online: true, view: null, rate: { amount: 2, currency: 'CNY' } },
+    }),
+  )
   await page.settle(() => vi.advanceTimersByTime(400))
   expect(page.text().includes('¥2.00/显卡小时')).toBe(shown)
 })
@@ -2643,8 +2648,7 @@ it('the run button of a picture that lacks 2 of its 4 says what those and a whol
   const others = [{ model: 'n', tier: '' }]
   const page = mount(<RunOne {...{ store, tiers: new CardTiers(), actions, id: 'n1', also: others }} />)
   await page.settle(() => vi.advanceTimersByTime(400))
-  void runWithModels(store, 'n1', others)
-  await page.settle()
+  await page.settle(() => void runWithModels(store, 'n1', others))
   const [, options] = run.mock.calls[0] ?? []
   expect({
     says: page.text().includes('¥2.20'),

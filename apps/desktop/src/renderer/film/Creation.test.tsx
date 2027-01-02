@@ -159,14 +159,17 @@ it('keeps where a clip was trimmed to in a picture that came before the kernel r
     clips: following.clips.map((clip, i) => (i ? { ...clip, trims } : clip)),
   })
   const stored = () => readFilm(store.state.doc.nodes).film.episodes[0]!
+  const read = Promise.withResolvers<void>()
   compose.mockImplementation(async () => {
-    others('picture.finish', { ...pier, shotId: 'pier' })
+    await read.promise
     const cut = structuredClone(followCut(store.state.doc, stored(), activeCut(stored()), backend))
     const louder = cut.clips.map((clip) => ({ ...clip, volume: 0.5 }))
     return { ...change, cut: { ...cut, clips: louder }, workedOn: { rev: store.state.rev, cut } }
   })
   await page.click('预览节奏优化')
-  await page.settle()
+  expect(compose).toHaveBeenCalledOnce()
+  others('picture.finish', { ...pier, shotId: 'pier' })
+  await page.settle(read.resolve)
   await page.click('应用到当前剪辑')
   expect(activeCut(stored()).clips[1]).toMatchObject({ volume: 0.5, trims })
 })

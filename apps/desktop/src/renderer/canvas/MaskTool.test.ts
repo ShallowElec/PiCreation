@@ -1,4 +1,4 @@
-import { createElement } from 'react'
+import { act, createElement } from 'react'
 import { afterEach, expect, it, onTestFinished, vi } from 'vitest'
 import { api } from '../bridge'
 import { mount } from '../fakeDom'
@@ -172,8 +172,7 @@ it.each([
   const { page, pointer, show, pictures } = brush(none, (work) => void endsInEdit(file, work))
   await pointer('pointerdown', 1, 2)
   await pointer('pointerup', 1, 2)
-  await packed()
-  await page.settle()
+  await act(packed)
   page.show(null)
   show(null)
   expect(pictures).toEqual([expect.objectContaining({ nodeName: 'CANVAS' })])
@@ -221,10 +220,12 @@ it.each<[string, (tool: ReturnType<typeof brush>) => unknown]>([
 })
 
 afterEach(() => {
-  chooseMaskMode('brush')
+  act(() => {
+    chooseMaskMode('brush')
+    eraseMask(false)
+    sizeBrush(0.06)
+  })
   vi.restoreAllMocks()
-  eraseMask(false)
-  sizeBrush(0.06)
 })
 
 /**

@@ -201,7 +201,7 @@ it.each<[string, (page: ReturnType<typeof open>) => void]>([
     meet(page)
     await page.pass()
     expect([said(page.kept()), page.editor().asked.length]).toEqual([['e? 日'], 1])
-    page.editor().answer(whose, page.editor().asked)
+    act(() => page.editor().answer(whose, page.editor().asked))
     await page.pass()
     expect([said(page.kept()), page.editor().status]).toEqual([left, 'saved'])
   }
@@ -254,7 +254,7 @@ it('asks about words written in a tool while the other window undid what it was 
   page.connect()
   await page.pass()
   expect([page.kept(), page.editor().asked.length]).toEqual([[], 1])
-  page.editor().answer('mine', page.editor().asked)
+  act(() => page.editor().answer('mine', page.editor().asked))
   await page.pass()
   expect(page.kept()).toEqual([step('d', { text: '日落', mask: 'm' }, { on: false, draft: 'owner' })])
 })

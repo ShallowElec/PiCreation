@@ -168,7 +168,8 @@ function open() {
     ...page,
     editor: () => editor,
     /** Writes `prompt` in the picture's field, begun when it said `was`. */
-    write: (prompt: string, was = PROMPT) => setRecipe(page.store, 'p', { prompt }, { prompt: was }),
+    write: (prompt: string, was = PROMPT) => act(() => setRecipe(page.store, 'p', { prompt }, { prompt: was })),
+    writeText: (text: string) => act(() => void setText(page.store, 't', text, '水彩')),
     /** What someone else sets in the picture's recipe. */
     theirs: (recipe: Partial<Recipe>) =>
       page.others('image.setRecipe', { id: 'p', recipe, ...(recipe.prompt && { name: nameFromPrompt(recipe.prompt) }) }),
@@ -193,7 +194,7 @@ const told = () => vi.mocked(toast).mock.calls.map(([text]) => text)
 
 it.each<[string, (page: ReturnType<typeof open>) => unknown, (page: ReturnType<typeof open>) => unknown, string]>([
   ['its prompt', (page) => page.write('灯塔灭了'), (page) => page.kept().prompt, '灯塔灭了'],
-  ['the text that feeds it', ({ store }) => setText(store, 't', '油画', '水彩'), ({ nodes }) => nodes()['t']!.params['text'], '油画'],
+  ['the text that feeds it', (page) => page.writeText('油画'), ({ nodes }) => nodes()['t']!.params['text'], '油画'],
 ])('runs a picture on %s as changed without a connection only once the project has it', async (_, change, kept, words) => {
   const page = open()
   const ran: unknown[] = []
@@ -214,7 +215,7 @@ it('starts a new picture only once the project has the text it was made with, th
   const ran: unknown[] = []
   vi.spyOn(api, 'run').mockImplementation(async () => (ran.push(page.nodes()['t']!.params['text']), {}))
   const release = page.hold()
-  setText(page.store, 't', '油画', '水彩')
+  page.writeText('油画')
   const recipe = readImage(page.nodes()['p'])!.recipe!
   void runDraft(page.store, 'new', { at: { x: 0, y: 0 }, recipe, inputs: [{ from: 't', role: 'prompt' }] }, {})
   await page.pass()
@@ -250,7 +251,7 @@ it.each([
   expect([page.shown().prompt, page.kept().prompt, page.editor().asked.length]).toEqual(['灯塔灭了，船来了', '灯塔闪着，船来了', 1])
   await run(page.store, ['p'])
   expect([ran.mock.calls, told()]).toEqual([[], ['「灯塔灭了」：两边都改了，未生成']])
-  page.editor().answer('mine', page.editor().asked)
+  act(() => page.editor().answer('mine', page.editor().asked))
   await page.pass()
   expect([page.kept().prompt, page.editor().status]).toEqual(['灯塔灭了，船来了', 'saved'])
 })
@@ -335,7 +336,7 @@ it('starts nothing where someone else writes in the text the person is writing i
   const page = open()
   const ran = vi.spyOn(api, 'run').mockResolvedValue({})
   const release = page.hold()
-  setText(page.store, 't', '水彩雾中', '水彩')
+  page.writeText('水彩雾中')
   const running = run(page.store, ['p'])
   await page.pass()
   page.others('node.setParams', { id: 't', params: { text: '水彩雪地' } })
@@ -349,7 +350,7 @@ it('takes one’s own words, saved though a cut lost the answer, for no change o
   const page = open()
   const { isChanged } = watchChanges(page.store, (doc) => runsWith(doc, 'p'))
   page.troubles.push('no answer')
-  setText(page.store, 't', '油画', '水彩')
+  page.writeText('油画')
   await page.pass()
   page.connect()
   await page.pass()
@@ -410,7 +411,7 @@ it.each<[string, (page: ReturnType<typeof open>) => Promise<unknown>]>([
   const ran: unknown[] = []
   vi.spyOn(api, 'run').mockImplementation(async () => (ran.push(feeding(page)), {}))
   const save = page.hold()
-  setText(page.store, 't', '油画', '水彩')
+  page.writeText('油画')
   void press(page)
   await page.pass()
   const make = page.hold()
@@ -433,7 +434,7 @@ it('a run does not follow whoever goes on adding texts for ever, and says which 
     await new Promise((resolve) => setTimeout(resolve, 500))
     return take(request)
   })
-  setText(page.store, 't', '油画', '水彩')
+  page.writeText('油画')
   void run(page.store, ['p'])
   for (let i = 0; i < 8; i++) {
     writeAdded(page.store, textFor(page.store, 'p')!, `雪 ${i}`, '')
@@ -584,13 +585,12 @@ it.each([
   ['comes from its field as that goes', false],
 ])('names the text someone else deletes with the words on it, where what was written %s', async (_, waits) => {
   const page = open()
-  const write = () => setText(page.store, 't', '油画', '水彩')
   if (waits) {
     page.hold()
-    write()
+    page.writeText('油画')
   }
   page.others('node.delete', 't')
-  if (!waits) write()
+  if (!waits) page.writeText('油画')
   await page.pass()
   expect(vi.mocked(toast).mock.lastCall?.[3]).toBe('「片段」的文字\n油画')
 })
@@ -598,7 +598,7 @@ it.each([
 it('says that a number not saved yet of a card someone else deletes is dropped', async () => {
   const page = open()
   page.disconnect()
-  setRecipe(page.store, 'p', { count: 4 })
+  act(() => setRecipe(page.store, 'p', { count: 4 }))
   page.others('node.delete', 'p')
   page.connect()
   await page.pass()
@@ -640,8 +640,7 @@ it('asks before 重新打开 loses a mask that could not be stored, and stays on
     ['取消', 0],
     ['重新打开', 1],
   ] as const) {
-    void reopen()
-    await question.settle()
+    await question.settle(() => void reopen())
     expect(question.text()).toBe('选区没有保存，重新打开后会丢失重新打开取消')
     await question.click(answer)
     await question.settle()
@@ -655,7 +654,7 @@ it('keeps what waits for who made it while someone else is signed in, who neithe
   page.disconnect()
   page.write('灯塔灭了')
   signIn(page, 'you')
-  setRecipe(page.store, 'p', { count: 2 })
+  act(() => setRecipe(page.store, 'p', { count: 2 }))
   await page.pass()
   expect([page.shown(), page.kept().prompt, page.saves.mock.calls.length]).toEqual([{ ...page.kept(), count: 2 }, PROMPT, 1])
   signIn(page, 'me')
@@ -671,7 +670,7 @@ it('drops nothing of who is signed in when the project refuses what someone else
   page.write('灯塔灭了')
   await page.pass()
   signIn(page, 'you')
-  setRecipe(page.store, 'p', { count: 2 })
+  act(() => setRecipe(page.store, 'p', { count: 2 }))
   await release()
   expect([page.kept().count, told()]).toEqual([2, []])
 })

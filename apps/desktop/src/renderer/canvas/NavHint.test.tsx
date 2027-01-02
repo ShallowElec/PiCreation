@@ -87,8 +87,7 @@ it.each([
   ['paused', { paused: true }],
 ])('the hint makes way for the notice of a link to the kernel %s, which is shown where it is', async (_, link) => {
   const { page, store } = canvas()
-  store.set(link)
-  await page.settle()
+  await page.settle(() => store.set(link))
   expect(page.text()).toBe('')
 })
 

@@ -169,7 +169,7 @@ it.each<['script' | 'edit', string[], string, string, string]>([
 
 it('a press on a row while the menu of another is open closes that and selects the row', async () => {
   const { store, page, pressOn, open } = filmPage('board')
-  store.set({ focusShot: 's2' })
+  await page.settle(() => store.set({ focusShot: 's2' }))
   await page.click('镜头 2 更多操作')
   const before = open().length
   await pressOn('镜头 1')

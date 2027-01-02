@@ -135,7 +135,7 @@ it('keeps a timeline inspection on the script page and leaves the playhead and s
   vi.spyOn(api, 'reportView').mockResolvedValue(undefined)
   const check = { ...step, label: '核对事件' }
   const state = store.state.agent!
-  store.set({ workspace: 'script' })
+  await shown.settle(() => store.set({ workspace: 'script' }))
   shown.show(<Watching store={store} />)
   await shown.settle(() => store.set({ agent: { ...state, running: [{ ...turn, step: check }] } }))
   expect(store.state.workspace).toBe('script')
@@ -153,7 +153,7 @@ it('follows only this page’s edit after it arrives, leaving manual navigation 
   Object.assign(document, { hasFocus: () => true })
   vi.spyOn(api, 'reportView').mockResolvedValue(undefined)
   const update = (t: AgentTurn) => store.set({ agent: { ...store.state.agent!, running: [t] } })
-  store.set({ workspace: 'board', rev: 1 })
+  await shown.settle(() => store.set({ workspace: 'board', rev: 1 }))
   shown.show(<Watching store={store} />)
   const edit = titleEdit()
   await shown.settle(() => update({ ...edit, client: 'other-tab', step: { ...step, rev: 1 } }))
@@ -180,7 +180,7 @@ it('follows a verified canvas change before a precise film edit without treating
   vi.spyOn(api, 'reportView').mockResolvedValue(undefined)
   vi.spyOn(api, 'agentPrompt').mockResolvedValue({ turn: turn.turn })
   const subscriptions = vi.spyOn(api, 'on')
-  store.set({ workspace: 'board' })
+  await shown.settle(() => store.set({ workspace: 'board' }))
   shown.show(<Watching store={store} />)
   const news = subscriptions.mock.calls.findLast(([channel]) => channel === 'activity')![1] as (news: ActivityNews) => void
   await shown.type(FIELD, '先改提示词，再加片头')
@@ -216,7 +216,7 @@ it('does not take the page back for a precise visit when the person moved before
   vi.spyOn(api, 'reportView').mockResolvedValue(undefined)
   const answer = Promise.withResolvers<{ turn: string }>()
   vi.spyOn(api, 'agentPrompt').mockReturnValueOnce(answer.promise)
-  store.set({ workspace: 'board' })
+  await shown.settle(() => store.set({ workspace: 'board' }))
   shown.show(<Watching store={store} />)
   await shown.type(FIELD, '加片头')
   await shown.press(FIELD, 'Enter')
@@ -261,18 +261,18 @@ const pointing: NonNullable<EditorPage['pointing']> = {
   cut: { ...cut, name: '/private/secret-cut' },
 }
 
-function pointedLine() {
+async function pointedLine() {
   const { store, shown } = line()
   Object.assign(document, { hasFocus: () => true })
   const report = vi.spyOn(api, 'reportView').mockResolvedValue(undefined)
   const prompt = vi.spyOn(api, 'agentPrompt').mockResolvedValue({ turn: turn.turn })
-  store.set({ workspace: 'edit', rev: 12 })
+  await shown.settle(() => store.set({ workspace: 'edit', rev: 12 }))
   shown.show(<Watching store={store} pointing={pointing} />)
   return { store, shown, report, prompt }
 }
 
 it('sends the displayed frame and marks beside the words, without private film data', async () => {
-  const { shown, report, prompt } = pointedLine()
+  const { shown, report, prompt } = await pointedLine()
   await shown.click('第 0 帧')
   await shown.type(FIELD, '把这里压暗')
   await shown.press(FIELD, 'Enter')
@@ -294,7 +294,7 @@ it('sends the displayed frame and marks beside the words, without private film d
 })
 
 it.each(['cut', 'selection'])('keeps a scoped draft unsent if the %s changes under the same box while reporting', async (what) => {
-  const { store, shown, report, prompt } = pointedLine()
+  const { store, shown, report, prompt } = await pointedLine()
   const pending = Promise.withResolvers<void>()
   await shown.type(FIELD, '改这里')
   report.mockReturnValueOnce(pending.promise)
@@ -312,7 +312,7 @@ it.each(['cut', 'selection'])('keeps a scoped draft unsent if the %s changes und
 })
 
 it('says a range and the moment without inventing a box, and a chip taken out stays out of one question only', async () => {
-  const { store, shown, prompt } = pointedLine()
+  const { store, shown, prompt } = await pointedLine()
   shown.show(<Watching store={store} />)
   const range = { start: 30, end: 90 }
   await shown.type(FIELD, '这里放慢')
@@ -331,7 +331,7 @@ it('says a range and the moment without inventing a box, and a chip taken out st
 })
 
 it('leaves marks out of a steer while the page goes along with the edits, until the person puts them in', async () => {
-  const { store, shown, report, prompt } = pointedLine()
+  const { store, shown, report, prompt } = await pointedLine()
   await shown.settle(() => store.set({ agent: { ...store.state.agent!, running: [turn] } }))
   await shown.type(FIELD, '先等一下')
   await shown.press(FIELD, 'Enter')
@@ -354,7 +354,7 @@ it('leaves marks out of a steer while the page goes along with the edits, until 
 })
 
 it('leaves the whole length of a request to the person’s own words', async () => {
-  const { shown, prompt } = pointedLine()
+  const { shown, prompt } = await pointedLine()
   const draft = '云'.repeat(4000)
   await shown.type(FIELD, draft)
   await shown.press(FIELD, 'Enter')
@@ -435,7 +435,7 @@ it('keeps a shot chosen on the board through the next tool visit and sends that 
   Object.assign(document, { hasFocus: () => true })
   vi.spyOn(api, 'reportView').mockResolvedValue(undefined)
   const prompt = vi.spyOn(api, 'agentPrompt').mockResolvedValue({ turn: turn.turn })
-  store.set({ workspace: 'board', focusShot: null, agent: { ...store.state.agent!, running: [turn] } })
+  await shown.settle(() => store.set({ workspace: 'board', focusShot: null, agent: { ...store.state.agent!, running: [turn] } }))
   shown.show(<Watching store={store} />)
   await shown.settle(() => chooseShot(store, 'mine'))
   const next = { ...turn, step: { ...step, workspace: 'script' as const, shot: 'mine' } }
@@ -496,10 +496,12 @@ it.each([
     Object.assign(target, { closest: (query: string) => (query.split(/,\s*/).includes(region) ? target : null) })
     return shown.tell(event, { target, defaultPrevented: true })
   }
-  store.set({
-    workspace: area === '.canvas' ? 'canvas' : area === '.board-strip' ? 'board' : 'edit',
-    agent: { ...store.state.agent!, running: [turn] },
-  })
+  await shown.settle(() =>
+    store.set({
+      workspace: area === '.canvas' ? 'canvas' : area === '.board-strip' ? 'board' : 'edit',
+      agent: { ...store.state.agent!, running: [turn] },
+    }),
+  )
   shown.show(<Watching store={store} />)
   await gesture('pointermove', area)
   await gesture('wheel', '.ask-panel')
@@ -657,7 +659,7 @@ it('ignores a late visit from an undone receipt but follows the next edit', asyn
   const { store, shown } = line({ step: edit, wrote: true, undone: true })
   Object.assign(document, { hasFocus: () => true })
   vi.spyOn(api, 'reportView').mockResolvedValue(undefined)
-  store.set({ workspace: 'board' })
+  await shown.settle(() => store.set({ workspace: 'board' }))
   shown.show(<Watching store={store} />)
   expect(store.state.workspace).toBe('board')
   await shown.settle(() => store.set({ agent: { ...store.state.agent!, running: [{ ...turn, turn: 'next', step: edit }] } }))

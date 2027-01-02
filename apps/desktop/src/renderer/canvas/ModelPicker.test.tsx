@@ -177,7 +177,7 @@ it('running a picture whose only remote engine is disconnected opens that machin
  * The 模型 menu of a new picture on `info`, with `picked` its model, on a page whose Python environments are `envs`, or
  * on page `store`; `onKeys` hears where it sends the person to fix what keeps a model from running.
  */
-function modelMenu(
+async function modelMenu(
   info: BackendInfo,
   picked: string,
   envs: EnvInfo[] = [],
@@ -187,7 +187,7 @@ function modelMenu(
 ) {
   vi.spyOn(api, 'queryModels').mockResolvedValue({ models: [], total: 0 } as unknown as Awaited<ReturnType<typeof api.queryModels>>)
   const recipe = defaultRecipe({ model: picked, tier: '', width: 512, height: 512, count: 1 }, info)
-  return mount(
+  const page = mount(
     <ModelMenu
       store={store}
       doc={{ nodes: {}, edges: {} }}
@@ -202,11 +202,13 @@ function modelMenu(
       onKeys={onKeys}
     />,
   )
+  await page.settle()
+  return page
 }
 
 it('a model menu with none that can run says so, with 去引擎与平台 its one way on', async () => {
   const went: string[] = []
-  const page = modelMenu(offeredBy({ ready: false, library: build('available') } as Partial<BackendSummary>), '', [], (plugin) =>
+  const page = await modelMenu(offeredBy({ ready: false, library: build('available') } as Partial<BackendSummary>), '', [], (plugin) =>
     went.push(plugin),
   )
   await page.click('去引擎与平台')
@@ -220,25 +222,24 @@ it('a model menu with none that can run says so, with 去引擎与平台 its one
 it('a model menu opens the disconnected remote machine that blocks its selected model', async () => {
   const info = disconnectedRemote()
   const store = storeOf(info)
-  const page = modelMenu(info, 'm', [], () => undefined, store)
+  const page = await modelMenu(info, 'm', [], () => undefined, store)
   await page.click('去引擎与平台')
   expect(store.state.place).toEqual({ ...machineCard('m1'), from: CANVAS })
 })
 
-it('a model that cannot run shows its state as a badge, and why only in its tip', () => {
-  const page = modelMenu(offeredBy({ ready: false }), 'm', [
+it('a model that cannot run shows its state as a badge, and why only in its tip', async () => {
+  const page = await modelMenu(offeredBy({ ready: false }), 'm', [
     { plugin: 'p', id: 'python', name: 'Python', state: 'absent', previous: false },
   ])
   const badge = page.tagged('span').find((a) => a.class === 'unavailable-badge')
   expect({ tip: badge?.['data-tip'], said: page.text().includes('需要「引擎」') }).toEqual({ tip: '未安装：需要「引擎」', said: false })
 })
 
-it('a model that can run says what its engine notes of it in its tip', () => {
+it('a model that can run says what its engine notes of it in its tip', async () => {
   const info = offeredBy({})
   const klein = { ...info.models[0]!, note: 'Flux.2 · 2.3 GB · 按 klein 4B 运行' }
-  const row = modelMenu({ ...info, models: [klein] }, 'm')
-    .tagged('button')
-    .find((b) => b['aria-label'] === 'M')
+  const page = await modelMenu({ ...info, models: [klein] }, 'm')
+  const row = page.tagged('button').find((b) => b['aria-label'] === 'M')
   expect(row?.['data-tip']).toBe(klein.note)
 })
 
@@ -246,7 +247,7 @@ it('a model its engine lists as lacking things is folded away, counting them, wi
   const info = offeredBy({})
   const lacking = ['节点包 ComfyUI-KJNodes', '模型文件 umt5_xxl_fp8.safetensors']
   const flow = { id: 'f', name: '雨夜', backend: 'b', tiers: [''], capabilities: ['text-to-image'], lacking }
-  const page = modelMenu({ ...info, models: [...info.models, flow] } as BackendInfo, 'm')
+  const page = await modelMenu({ ...info, models: [...info.models, flow] } as BackendInfo, 'm')
   const folded = !page.text().includes('雨夜')
   await page.click('显示不可用的 1 个')
   const row = page.tagged('button').find((b) => b['aria-label'] === '雨夜')
@@ -271,7 +272,7 @@ it('a model file that lacks parts says all of them and where to get them, with n
     note,
     lacking: ['Qwen3 4B'],
   }
-  const page = modelMenu({ ...info, models: [...info.models, klein] } as BackendInfo, 'm')
+  const page = await modelMenu({ ...info, models: [...info.models, klein] } as BackendInfo, 'm')
   await page.click('显示不可用的 1 个')
   const row = page.tagged('button').find((b) => b['aria-label'] === 'klein')
   expect({ tip: row?.['data-tip'], linked: page.said().includes('去引擎与平台') }).toEqual({ tip: note, linked: false })
@@ -280,7 +281,7 @@ it('a model file that lacks parts says all of them and where to get them, with n
 it('a search finds a model that cannot run, greyed with its state, not 没有找到', async () => {
   const info = offeredBy({ cloud: true, missing: 'API 密钥' })
   const second = { id: 'n', name: 'Nimbus', backend: 'c', tiers: [''], capabilities: ['text-to-image'] }
-  const page = modelMenu(
+  const page = await modelMenu(
     {
       ...info,
       models: [...info.models, second],
@@ -296,15 +297,15 @@ it('a search finds a model that cannot run, greyed with its state, not 没有找
 it('a model that needs a different input stays selectable and names the repair', async () => {
   const info = offeredBy({})
   const next = { id: 'next', name: 'Next', backend: 'b', tiers: [''], capabilities: ['text-to-image'] }
-  const page = modelMenu({ ...info, models: [...info.models, next] } as BackendInfo, 'm', [], () => undefined, undefined, ['reference'])
+  const page = await modelMenu({ ...info, models: [...info.models, next] } as BackendInfo, 'm', [], undefined, undefined, ['reference'])
   const row = page.tagged('button').find((button) => button['aria-label'] === 'Next')
   expect({ disabled: row?.['aria-disabled'], warning: page.text().includes('输入需调整') }).toEqual({ disabled: undefined, warning: true })
 })
 
-it('a model that rejects a shared prompt stays selectable and names the repair', () => {
+it('a model that rejects a shared prompt stays selectable and names the repair', async () => {
   const info = offeredBy({})
   const next = { id: 'next', name: 'Next', backend: 'b', tiers: [''], capabilities: ['text-to-image'], takes: ['size'] }
-  const page = modelMenu({ ...info, models: [...info.models, next] } as BackendInfo, 'm', [], () => undefined, undefined, [PROMPT])
+  const page = await modelMenu({ ...info, models: [...info.models, next] } as BackendInfo, 'm', [], undefined, undefined, [PROMPT])
   const row = page.tagged('button').find((button) => button['aria-label'] === 'Next')
   expect({ disabled: row?.['aria-disabled'], warning: page.text().includes('输入需调整') }).toEqual({ disabled: undefined, warning: true })
 })
@@ -323,16 +324,15 @@ it.each<[string, Partial<BackendSummary>, EnvInfo[], string]>([
   ['not installed', { library: build('available') } as Partial<BackendSummary>, [], '需要「引擎」'],
 ])(
   'on its owner’s page, a model on a server’s engine %s reads 未安装 in the picker, on its card and in the 模型库',
-  (_, how, envs, why) => {
+  async (_, how, envs, why) => {
     const info = offeredBy({ machine: SERVER_MACHINE, ready: false, ...how })
     const store = storeOf(info, {}, envs)
     store.set({
       server: { name: '机房', role: 'owner' },
       principal: { scopes: ['view', 'edit', 'run', 'own', 'admin'] } as Session['principal'],
     })
-    const badge = modelMenu(info, 'm', envs, undefined, store)
-      .tagged('span')
-      .find((a) => a.class === 'unavailable-badge')
+    const page = await modelMenu(info, 'm', envs, undefined, store)
+    const badge = page.tagged('span').find((a) => a.class === 'unavailable-badge')
     const recipe = defaultRecipe({ model: 'm', tier: '', width: 512, height: 512, count: 1 }, info)
     const model: LibraryModel = {
       id: 'm',
@@ -359,15 +359,15 @@ it.each<[string, Partial<BackendSummary>, EnvInfo[], string]>([
   },
 )
 
-it('a model on a server’s engine says it runs on 服务器, not 本机', () => {
-  const text = modelMenu(offeredBy({ machine: 'server' }), 'm').text()
+it('a model on a server’s engine says it runs on 服务器, not 本机', async () => {
+  const text = (await modelMenu(offeredBy({ machine: 'server' }), 'm')).text()
   expect({ server: text.includes('服务器'), here: text.includes('本机') }).toEqual({ server: true, here: false })
 })
 
-it('the model picked, and it alone, carries ✓', () => {
+it('the model picked, and it alone, carries ✓', async () => {
   const info = offeredBy({})
   const second = { id: 'n', name: 'Nimbus', backend: 'b', tiers: [''], capabilities: ['text-to-image'] }
-  const text = modelMenu({ ...info, models: [...info.models, second] }, 'n').text()
+  const text = (await modelMenu({ ...info, models: [...info.models, second] }, 'n')).text()
   expect({ checks: text.split('✓').length - 1, after: text.indexOf('✓') > text.indexOf('Nimbus') }).toEqual({ checks: 1, after: true })
 })
 
@@ -384,8 +384,8 @@ const onTwo = (key: BackendSummary['key'], c: Partial<BackendSummary>): BackendI
 it.each<[string, string, Partial<BackendSummary>]>([
   ['not reached by the last check', '未连接', { key: { state: 'unknown', offline: true } }],
   ['ready', '云端', {}],
-])('a model whose other platform refused its key and whose one left is %s says %s, never 2 个位置', (_, says, c) => {
-  const text = modelMenu(onTwo({ state: 'invalid', reason: '401' }, c), '').text()
+])('a model whose other platform refused its key and whose one left is %s says %s, never 2 个位置', async (_, says, c) => {
+  const text = (await modelMenu(onTwo({ state: 'invalid', reason: '401' }, c), '')).text()
   expect({ says: text.includes(says), counted: text.includes('2 个位置') }).toEqual({ says: true, counted: false })
 })
 
@@ -397,7 +397,7 @@ it.each(['click', 'Enter'])(
     info.models[1]!.prices = [{ tier: '', amount: 0.15, currency: 'USD', per: 'run' }]
     const runOn = vi.spyOn(api, 'runOn').mockResolvedValue(undefined)
     onTestFinished(() => runOn.mockRestore())
-    const page = modelMenu(info, '', [], undefined, undefined, ['reference'])
+    const page = await modelMenu(info, '', [], undefined, undefined, ['reference'])
     if (how === 'Enter') {
       await page.enter('搜索模型', 'M')
       await page.fire('keydown', '搜索模型', { key: 'Enter', isComposing: true })
@@ -417,7 +417,7 @@ it('does not replace a saved place when only a different one can run', async () 
   info.runsOn.m = 'b'
   const runOn = vi.spyOn(api, 'runOn').mockResolvedValue(undefined)
   onTestFinished(() => runOn.mockRestore())
-  const page = modelMenu(info, 'm')
+  const page = await modelMenu(info, 'm')
   expect(page.text()).toContain('密钥无效')
   await page.click('M')
   expect(runOn).not.toHaveBeenCalled()
@@ -429,18 +429,18 @@ it('leaves the only free local engine to normal routing rather than saving a pre
   info.backends.push({ ...info.backends[0]!, id: 'other', ready: false })
   const runOn = vi.spyOn(api, 'runOn').mockResolvedValue(undefined)
   onTestFinished(() => runOn.mockRestore())
-  const page = modelMenu(info, '')
+  const page = await modelMenu(info, '')
   await page.click('M')
   expect(page.text()).not.toContain('在哪里运行')
   expect(runOn).not.toHaveBeenCalled()
 })
 
-it('a model whose platform refused its key reads 密钥无效 in the picker, as the platform’s card does, not 需密钥', () => {
-  const text = modelMenu(offeredBy({ cloud: true, key: { state: 'invalid', reason: '401' } }), 'm').text()
+it('a model whose platform refused its key reads 密钥无效 in the picker, as the platform’s card does, not 需密钥', async () => {
+  const text = (await modelMenu(offeredBy({ cloud: true, key: { state: 'invalid', reason: '401' } }), 'm')).text()
   expect({ refused: text.includes('密钥无效'), none: text.includes('需密钥') }).toEqual({ refused: true, none: false })
 })
 
-it.each<[string, () => ReturnType<typeof mount>]>([
+it.each<[string, () => ReturnType<typeof mount> | ReturnType<typeof modelMenu>]>([
   ['the model picker', () => modelMenu(offeredBy({ cloud: true, key: { state: 'invalid', reason: '401' } }), 'm')],
   [
     'the chooser of where it runs',
@@ -462,26 +462,26 @@ it.each<[string, () => ReturnType<typeof mount>]>([
       )
     },
   ],
-])('a key the platform refused is changed, not filled in, from %s', (_, page) => {
-  const said = page().said()
+])('a key the platform refused is changed, not filled in, from %s', async (_, page) => {
+  const said = (await page()).said()
   expect({ change: said.includes('更换密钥'), fill: said.includes('填写密钥') }).toEqual({ change: true, fill: false })
 })
 
-it('a platform’s models, which name no family, are listed under 云端, never 其他', () => {
+it('a platform’s models, which name no family, are listed under 云端, never 其他', async () => {
   const info = offeredBy({})
   const cloud = { id: 'p', name: 'Platform', plugin: 'p', ready: true, offers, cloud: true, key: { state: 'valid' } }
   const models = [
     { ...info.models[0]!, family: 'sdxl' },
     ...['Kontext', 'Seedream'].map((name) => ({ id: name, name, backend: 'p', tiers: [''], capabilities: ['text-to-image'] })),
   ]
-  const text = modelMenu({ ...info, models, backends: [...info.backends, cloud] } as BackendInfo, '').text()
+  const text = (await modelMenu({ ...info, models, backends: [...info.backends, cloud] } as BackendInfo, '')).text()
   expect({ cloud: text.indexOf('云端') < text.indexOf('Kontext'), other: text.includes('其他') }).toEqual({ cloud: true, other: false })
 })
 
-it('a model that a plugin has a name of its own for, and no family, is listed under 其他', () => {
+it('a model that a plugin has a name of its own for, and no family, is listed under 其他', async () => {
   const info = offeredBy({})
   const models = ['sdxl', 'lama-onnx'].map((family) => ({ ...info.models[0]!, id: `/${family}`, name: `m-${family.length}`, family }))
-  const text = modelMenu({ ...info, models } as BackendInfo, '').text()
+  const text = (await modelMenu({ ...info, models } as BackendInfo, '')).text()
   expect(['SDXL', '其他', 'lama-onnx'].map((group) => text.includes(group))).toEqual([true, true, false])
 })
 
@@ -550,7 +550,7 @@ function chooser(info: BackendInfo, draft?: PicturePlan, store = storeOf(info)) 
 it.each([
   ['GPU', '¥6.00/显卡小时'],
   ['CPU', '免费'],
-])('a member sees only the %s model’s own price in the direct choice and the detailed menu', (device, fee) => {
+])('a member sees only the %s model’s own price in the direct choice and the detailed menu', async (device, fee) => {
   const info = offeredBy({ machine: SERVER_MACHINE, name: '引擎（服务器）' })
   const rate = { amount: 6, currency: 'CNY' }
   if (device === 'CPU') info.models[0]!.processorOnly = true
@@ -559,7 +559,7 @@ it.each([
   info.backends.push({ id: 'other', name: '另一处', plugin: 'q', ready: false, offers })
   const store = storeOf(info)
   store.set({ server: { name: '机房', role: 'member' }, serverState: { online: true, view: null, rate } })
-  const picker = modelMenu(info, '', [], undefined, store)
+  const picker = await modelMenu(info, '', [], undefined, store)
   const option = picker.tagged('button').find((b) => b['aria-label'] === 'M')
   expect(option?.['aria-description']).toBe(`选用服务器「引擎（服务器）」，${fee}`)
   const details = chooser(info, undefined, store).page
@@ -714,8 +714,8 @@ it('an engine-held alternative opens its actual row and checks the current steps
   expect(blocked.text()).not.toMatch(/Q4.*可直接运行/)
 })
 
-it('a model on a platform the last check did not reach stays a choice, and says 未连接 where it says 云端', () => {
-  const page = modelMenu(offeredBy({ cloud: true, key: { state: 'unknown', offline: true } }), '')
+it('a model on a platform the last check did not reach stays a choice, and says 未连接 where it says 云端', async () => {
+  const page = await modelMenu(offeredBy({ cloud: true, key: { state: 'unknown', offline: true } }), '')
   const row = page.tagged('button').find((a) => a['aria-label'] === 'M')
   expect({ greyed: row?.['aria-disabled'], says: page.text().includes('未连接'), cloud: page.text().includes('云端') }).toEqual({
     greyed: undefined,

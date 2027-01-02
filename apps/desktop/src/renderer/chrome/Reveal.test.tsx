@@ -23,7 +23,9 @@ async function page(render: () => Promise<ReactNode>, desktop: boolean) {
   vi.clearAllMocks()
   vi.stubGlobal('window', { HTMLIFrameElement: class {}, ...(desktop ? { picreationShell: shell } : {}) })
   const { mount } = await import('../fakeDom')
-  return mount(await render())
+  const shown = mount(await render())
+  await shown.settle()
+  return shown
 }
 
 /** The 通用 section's 关于 with nothing to update yet. */
@@ -98,7 +100,6 @@ it("本机连接's port is marked in a browser and is a field in the desktop app
   expect(marked.map((b) => [b['aria-label'], b['data-tip']])).toEqual([['本机端口', '需桌面版：命令行启动时用 --port 指定']])
 
   const desktop = await page(connection, true)
-  await desktop.settle()
   expect(desktop.tagged('button')).toEqual([])
   expect(desktop.tagged('input').map((i) => i['aria-label'])).toEqual(['本机端口'])
 })

@@ -187,15 +187,18 @@ it.each([
   ['a check by 小派', ['小派看画面', '确认发送画面']],
 ])('says after %s of no picture to be new that came before the kernel read the project', async (_, steps) => {
   const { page, finish, vision, others, store, stored } = open([], following)
-  const read = () => {
-    others('picture.finish', { asset: elsewhere, shotId: 'b' })
+  const read = Promise.withResolvers<void>()
+  const check = async () => {
+    await read.promise
     const cut = structuredClone(followCut(store.state.doc, stored(), stored().cuts[1]!, store.state.backend))
     return { cut, notices: [], repaired: [], findings: [wardrobe], workedOn: { rev: store.state.rev, cut } }
   }
-  finish.mockImplementation(async () => read())
-  vision.mockImplementation(async () => read())
+  finish.mockImplementation(check)
+  vision.mockImplementation(check)
   for (const step of steps) await page.click(step)
-  await page.settle()
+  expect(finish.mock.calls.length + vision.mock.calls.length).toBe(1)
+  others('picture.finish', { asset: elsewhere, shotId: 'b' })
+  await page.settle(read.resolve)
   expect(page.text()).toContain('新增 1 个问题')
   expect(page.text()).not.toContain('的画面已更新')
   expect(stored().reviews).toMatchObject([{ finding: { itemFile: elsewhere } }])
@@ -208,15 +211,18 @@ it('keeps where a clip was trimmed to in a picture that came before the kernel r
     ...following,
     clips: following.clips.map((clip, i) => (i ? { ...clip, trims } : clip)),
   })
+  const read = Promise.withResolvers<void>()
   finish.mockImplementation(async () => {
-    others('picture.finish', { ...boat, shotId: 'b' })
+    await read.promise
     const cut = structuredClone(followCut(store.state.doc, stored(), stored().cuts[1]!, store.state.backend))
     const graded = { ...cut, clips: cut.clips.map((clip) => ({ ...clip, volume: 0.5 })) }
     return { cut: graded, notices: [], repaired: [], findings: [], workedOn: { rev: store.state.rev, cut } }
   })
   await page.click('全片调整')
   await page.click('统一调色')
-  await page.settle()
+  expect(finish).toHaveBeenCalledOnce()
+  others('picture.finish', { ...boat, shotId: 'b' })
+  await page.settle(read.resolve)
   expect(stored().cuts[1]!.clips[1]).toMatchObject({ volume: 0.5, trims })
 })
 

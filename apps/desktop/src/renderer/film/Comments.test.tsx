@@ -194,8 +194,7 @@ it('says that a comment for everyone has no box before the box of a note is drop
 
 it('keeps the notes ticked as a comment is saved', async () => {
   const { props, page } = await render()
-  props.store.set({ principal: { id: 'me', scopes: ['view', 'edit', 'own'] } } as never)
-  await page.settle()
+  await page.settle(() => props.store.set({ principal: { id: 'me', scopes: ['view', 'edit', 'own'] } } as never))
   await page.click('给所有人')
   await page.click('全选待发送')
   await page.settle(() => props.store.set({ rev: 1 }))

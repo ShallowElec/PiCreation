@@ -98,10 +98,12 @@ it('a part of the canvas that failed to draw opens the log at the page’s lines
 it.each([
   [
     'a question’s card',
-    (store: Store) =>
-      store.set({
-        asks: [{ id: 'q', at: 0, title: '继续？', accept: '好', origin: { kind: 'app' }, expiresAt: 9e15 } as unknown as PendingAsk],
-      }),
+    (store: Store, page: ReturnType<typeof mount>) =>
+      page.settle(() =>
+        store.set({
+          asks: [{ id: 'q', at: 0, title: '继续？', accept: '好', origin: { kind: 'app' }, expiresAt: 9e15 } as unknown as PendingAsk],
+        }),
+      ),
   ],
   ['a panel of the rail', (_: Store, page: ReturnType<typeof mount>) => page.click('更多')],
 ])('tells the page that %s is open', async (_, open) => {
@@ -110,7 +112,6 @@ it.each([
   const before = store!.state.cornerOpen
   await page.settle()
   await open(store!, page)
-  await page.settle()
   expect([before, store!.state.cornerOpen]).toEqual([false, true])
 })
 
